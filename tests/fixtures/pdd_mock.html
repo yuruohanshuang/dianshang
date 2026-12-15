@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>拼多多客服工作台（Mock）</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font: 14px/1.5 "Microsoft YaHei", sans-serif; }
+    .app { display: flex; height: 100vh; }
+    .conversation-list {
+      width: 260px; border-right: 1px solid #e5e5e5; overflow-y: auto; background: #fafafa;
+    }
+    .conv-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; }
+    .conv-item.active { background: #e8f0ff; }
+    .conv-name { display: block; font-weight: 600; }
+    .conv-preview { color: #888; font-size: 12px; }
+    .chat-panel { flex: 1; position: relative; display: flex; flex-direction: column; }
+    .chat-header { height: 48px; border-bottom: 1px solid #eee; display: flex; align-items: center; padding: 0 16px; font-weight: 600; }
+    .message-list { flex: 1; overflow-y: auto; padding: 12px 18px; background: #f5f6f8; }
+    .time-divider { text-align: center; color: #999; font-size: 12px; margin: 8px 0; }
+    .msg-item { display: flex; margin: 10px 0; }
+    .msg-item.left { justify-content: flex-start; }
+    .msg-item.right { justify-content: flex-end; }
+    .bubble { max-width: 70%; padding: 9px 12px; border-radius: 8px; background: #fff; }
+    .msg-item.right .bubble { background: #d9ecff; }
+    .chat-input {
+      height: 92px; border-top: 1px solid #ddd; display: flex; align-items: flex-end;
+      gap: 8px; padding: 10px 16px; background: #fff;
+    }
+    .editor { flex: 1; min-height: 54px; max-height: 60px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; padding: 8px; outline: none; }
+    .send-btn { width: 72px; height: 32px; border: 0; border-radius: 4px; background: #e02e24; color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <aside class="conversation-list" id="convList">
+    <div class="conv-item active" data-uid="buyer-1001">
+      <span class="conv-name">买家A</span>
+      <span class="conv-preview">你好</span>
+    </div>
+    <div class="conv-item" data-uid="buyer-1002">
+      <span class="conv-name">买家B</span>
+      <span class="conv-preview">在吗</span>
+    </div>
+  </aside>
+
+  <section class="chat-panel">
+    <header class="chat-header"><span class="name">买家A</span></header>
+    <div class="message-list" id="msgList">
+      <div class="time-divider">2026年11月30日 16:34:50</div>
+      <div class="msg-item left"><div class="bubble">你好</div></div>
+      <div class="msg-item right"><div class="bubble">亲您好，欢迎光临小满衣橱！</div></div>
+    </div>
+    <div class="chat-input">
+      <div class="editor" contenteditable="true" data-placeholder="请输入内容"></div>
+      <button class="send-btn" type="button">发送</button>
+    </div>
+  </section>
+</div>
+
+<script>
+  const msgList = document.getElementById('msgList');
+  const composer = document.querySelector('.editor');
+  window.__mock = { sent: [], sentByBuyer: [] };
+  const buyerMessages = {
+    'buyer-1001': [{ direction: 'left', text: '你好' }, { direction: 'right', text: '亲您好，欢迎光临小满衣橱！' }],
+    'buyer-1002': [{ direction: 'left', text: '在吗' }, { direction: 'right', text: '亲，在的。' }],
+  };
+  let activeBuyer = 'buyer-1001';
+  let nextMessageId = 1764500000000;
+  for (const messages of Object.values(buyerMessages)) {
+    for (const message of messages) message.id = nextMessageId++;
+  }
+
+  function appendMessage(message, id = message.id) {
+    const row = document.createElement('div');
+    row.id = 'mock_message_' + id;
+    row.className = 'msg-item ' + message.direction;
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = message.text;
+    row.appendChild(bubble);
+    msgList.appendChild(row);
+    msgList.scrollTop = msgList.scrollHeight;
+    return row;
+  }
+
+  function send() {
+    const text = (composer.innerText || '').trim();
+    if (!text) return;
+    const buyer = activeBuyer;
+    window.__mock.sent.push(text);
+    window.__mock.sentByBuyer.push({ buyer, text });
+    const message = { direction: 'right', text, id: Date.now() * 10 + (nextMessageId++ % 10) };
+    composer.innerHTML = '';
+    const confirm = () => {
+      buyerMessages[buyer].push(message);
+      if (activeBuyer === buyer) appendMessage(message);
+    };
+    if (window.__mock.confirmSend) window.__mock.confirmSend({buyer, text}).then(confirm);
+    else confirm();
+  }
+
+  document.querySelector('.send-btn').addEventListener('click', send);
+  composer.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  });
+
+  document.querySelectorAll('.conv-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.conv-item').forEach((el) => el.classList.remove('active'));
+      item.classList.add('active');
+      item.classList.remove('unread');
+      activeBuyer = item.dataset.uid;
+      document.querySelector('.chat-header .name').textContent = item.querySelector('.conv-name').textContent;
+      msgList.replaceChildren();
+      for (const message of buyerMessages[activeBuyer]) appendMessage(message);
+      composer.innerHTML = '';
+    });
+  });
+
+  // 测试钩子：模拟买家发来消息
+  window.addBuyerMessage = (text, buyer = activeBuyer) => {
+    const message = { direction: 'left', text, id: nextMessageId++ };
+    buyerMessages[buyer].push(message);
+    if (buyer === activeBuyer) appendMessage(message);
+    else document.querySelector(`[data-uid="${buyer}"]`).classList.add('unread');
+  };
+  // 测试钩子：模拟切换到买家B
+  window.switchToBuyerB = () => document.querySelector('[data-uid="buyer-1002"]').click();
+  document.querySelector('[data-uid="buyer-1001"]').click();
+</script>
+</body>
+</html>
