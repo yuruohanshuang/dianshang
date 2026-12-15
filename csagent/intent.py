@@ -115,7 +115,7 @@ def extract_slots(text: str) -> dict[str, object]:
         slots["height_cm"] = int(m.group(1))
     if m := re.search(r"(\d{2,3}(?:\.\d)?)\s*(?:kg|公斤|斤)", t):
         w = float(m.group(1))
-        if "斤" in m.group(0):
+        if m.group(0).endswith("斤") and not m.group(0).endswith("公斤"):
             w = w / 2          # 斤 -> kg
         slots["weight"] = w
     # 无单位身高：客户常说"165 50kg"，前面那个三位数就是身高

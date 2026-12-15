@@ -62,9 +62,9 @@ class OllamaEmbedder:
         except Exception:
             return False
 
-    def _embed_one(self, text: str) -> list[float]:
+    def _embed_one(self, text: str, cache: bool = True) -> list[float]:
         with self._lock:
-            if text in self._cache:
+            if cache and text in self._cache:
                 self.stats["cache_hits"] += 1
                 return self._cache[text]
         req = urllib.request.Request(
@@ -83,14 +83,15 @@ class OllamaEmbedder:
         if n > 0:
             v = [x / n for x in v]
         with self._lock:
-            self._cache[text] = v
-            self._dirty = True
+            if cache:
+                self._cache[text] = v
+                self._dirty = True
             self.stats["calls"] += 1
         return v
 
-    def embed(self, text: str) -> list[float]:
+    def embed(self, text: str, *, cache: bool = True) -> list[float]:
         try:
-            return self._embed_one(text)
+            return self._embed_one(text, cache)
         except Exception as e:
             self.stats["errors"] += 1
             self.stats["last_error"] = str(e)[:120]

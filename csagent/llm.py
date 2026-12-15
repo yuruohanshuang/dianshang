@@ -68,7 +68,7 @@ class LLMClient:
         if load_dotenv:
             _load_env_file()
         # 配置来源优先级：
-        #   显式参数 > data/settings.json（界面可改）> 环境变量/.env > 默认值
+        #   显式参数 > data/settings.local.json（界面可改）> 环境变量/.env > 默认值
         # 显式传 "" 表示强制禁用（测试/临时关闭用）
         from .config import load as _load_cfg
         cfg = _load_cfg()

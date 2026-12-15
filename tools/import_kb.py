@@ -1,23 +1,21 @@
 """知识库导入：把任意资料丢进 data/inbox，自动转成知识库条目。
 
-支持：.txt .md .docx .csv（PDF 需另装库）
+支持：.txt .md .docx .csv .pdf
 流程：
-  原文 -> LLM 抽取 Q/A 对 -> 写成 data/kb_imported/*.md -> 自动进入检索
+  原文 -> LLM 抽取 Q/A 对 -> 写成 data/kb_imported/*.md -> 同步到工作台 SQLite
 
 用法：
     python tools/import_kb.py                    # 处理 inbox 里所有文件
     python tools/import_kb.py --file 价格表.docx  # 处理单个文件
-    python tools/import_kb.py --raw              # 不调 LLM，整篇作为一条知识
+    python tools/import_kb.py --raw              # 不调 LLM，按本地分段导入
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import re
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
@@ -25,81 +23,17 @@ try:
 except Exception:
     pass
 
+from app import db
+from app.config import settings
+from app.kb_loader import initialize_kb
+from app.legacy import import_faq
+from csagent.docparse import parse_file
+from csagent.faq import EXTRACT_PROMPT, parse_qa
+from csagent.kb import Doc, parse_front_matter
 from csagent.llm import LLMClient
 
-INBOX = "data/inbox"
-OUT = "data/kb_imported"
-
-EXTRACT_PROMPT = """你是电商客服知识库整理助手。
-
-从下面的资料中抽取「顾客可能问的问题 + 标准答复」，整理成问答对。
-
-【要求】
-1. 每个问题必须是顾客会真实问出口的口语化短句（例如"多久发货""能退吗"）
-2. 答案必须**完全来自资料原文**，不要补充、不要推测、不要润色
-3. 一个问题可以有多个问法，用 | 分隔
-4. 资料里没有的信息，不要编造
-5. 只输出 JSON 数组，不要任何解释或 Markdown 代码块
-
-【输出格式】
-[
-  {"q": "多久发货|几天能发", "a": "现货48小时内发出"},
-  {"q": "包邮吗", "a": "满99元包邮"}
-]
-
-【资料原文】
-"""
-
-
-def read_file(path: str) -> str:
-    ext = os.path.splitext(path)[1].lower()
-    if ext in (".txt", ".md"):
-        with open(path, encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    if ext == ".docx":
-        try:
-            import docx
-            d = docx.Document(path)
-            parts = [p.text for p in d.paragraphs if p.text.strip()]
-            for t in d.tables:
-                for row in t.rows:
-                    cells = [c.text.strip() for c in row.cells if c.text.strip()]
-                    if cells:
-                        parts.append(" | ".join(cells))
-            return "\n".join(parts)
-        except ImportError:
-            raise RuntimeError("需要 python-docx：pip install python-docx")
-    if ext == ".csv":
-        with open(path, encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    if ext == ".pdf":
-        raise RuntimeError("PDF 需要额外库：pip install pypdf")
-    raise RuntimeError(f"不支持的文件类型: {ext}")
-
-
-def parse_qa(raw: str) -> list[dict] | None:
-    """解析 LLM 返回的 JSON，容忍常见的格式偏差。"""
-    t = raw.strip()
-    if t.startswith("```"):
-        t = re.sub(r"^```\w*\n?", "", t)
-        t = re.sub(r"\n?```$", "", t)
-    # 找到第一个 [ 和最后一个 ]
-    i, j = t.find("["), t.rfind("]")
-    if i == -1 or j == -1:
-        return None
-    try:
-        data = json.loads(t[i:j + 1])
-    except Exception:
-        return None
-    out = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        q = str(item.get("q") or item.get("question") or "").strip()
-        a = str(item.get("a") or item.get("answer") or "").strip()
-        if q and a:
-            out.append({"q": q, "a": a})
-    return out or None
+INBOX = str(settings.data_dir / "inbox")
+OUT = str(settings.data_dir / "kb_imported")
 
 
 def make_md(title: str, pairs: list[dict], source: str) -> str:
@@ -133,7 +67,7 @@ def convert(path: str, use_llm: bool = True, title: str | None = None) -> int:
     display = title or os.path.splitext(name)[0]
     print(f"\n处理: {name}")
     try:
-        text = read_file(path)
+        text = parse_file(path)
     except Exception as e:
         print(f"  读取失败: {e}")
         return 0
@@ -144,18 +78,18 @@ def convert(path: str, use_llm: bool = True, title: str | None = None) -> int:
     print(f"  原文 {len(text)} 字")
 
     pairs = None
+    if use_llm and len(text) > 8000:
+        print("资料超过 8000 字，改用本地分段导入")
+        use_llm = False
     if use_llm:
-        c = LLMClient()
-        if not c.available:
+        base, key, model = settings.model_config()
+        if not (base and key and model):
             print("  未配置 LLM_API_KEY，改用整篇导入")
             use_llm = False
         else:
-            # 长文分段，避免超出上下文
-            chunk = text[:8000]
-            if len(text) > 8000:
-                print(f"  资料较长，只取前 8000 字处理")
+            c = LLMClient(api_key=key, base_url=base, model=model)
             print("  调用 LLM 抽取问答...")
-            r = c.chat([{"role": "user", "content": EXTRACT_PROMPT + chunk}],
+            r = c.chat([{"role": "user", "content": EXTRACT_PROMPT + text}],
                        temperature=0.1, max_tokens=2000)
             if r.ok:
                 pairs = parse_qa(r.text)
@@ -167,9 +101,8 @@ def convert(path: str, use_llm: bool = True, title: str | None = None) -> int:
                 print(f"  LLM 失败: {str(r.error)[:60]}，改用整篇导入")
 
     if not pairs:
-        # 兜底：整篇作为一条通用知识
-        pairs = [{"q": os.path.splitext(name)[0] + "|相关资料",
-                  "a": re.sub(r"\s+", " ", text)[:2000]}]
+        pairs = [{"q": display + "|相关资料", "a": re.sub(r"\s+", " ", text[i:i+1200])}
+                 for i in range(0, len(text), 1200) if text[i:i+1200].strip()]
 
     md = make_md(display, pairs, name)
     os.makedirs(OUT, exist_ok=True)
@@ -178,6 +111,10 @@ def convert(path: str, use_llm: bool = True, title: str | None = None) -> int:
     out_path = os.path.join(OUT, safe + ".md")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(md)
+    meta, body = parse_front_matter(md)
+    doc = Doc(meta["id"], display, body.strip(), meta["category"])
+    with db.write_transaction() as conn:
+        import_faq(conn, doc)
     print(f"  已写入: {out_path}")
     for p in pairs[:3]:
         print(f"    Q: {p['q'][:40]}")
@@ -205,12 +142,13 @@ def main() -> int:
         print(f"把 .txt / .md / .docx / .csv 放进去，再运行本脚本")
         return 0
 
+    initialize_kb()
     total = 0
     for f in files:
         total += convert(f, use_llm=not a.raw)
     print(f"\n共导入 {total} 条知识")
-    print("重启轮询后生效（知识库在启动时加载）")
-    return 0
+    print("工作台下次检索自动更新")
+    return 0 if total else 1
 
 
 if __name__ == "__main__":

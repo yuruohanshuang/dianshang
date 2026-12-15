@@ -31,6 +31,9 @@ def main() -> int:
     env = dict(os.environ, PYTHONPATH=".", PYTHONIOENCODING="utf-8")
     failed = []
     for name, path in CHECKS:
+        if path.endswith("check_perf.py") and "--live" not in sys.argv:
+            print("[SKIP] 实店浏览器性能检查（--live 才执行）")
+            continue
         r = subprocess.run([sys.executable, path], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         status = "PASS" if r.returncode == 0 else "FAIL"
@@ -41,7 +44,7 @@ def main() -> int:
     if failed:
         print(f"FAILED: {', '.join(failed)}")
         return 1
-    print(f"ALL PASSED ({len(CHECKS)} suites)")
+    print("ALL SELECTED CHECKS PASSED")
     return 0
 
 

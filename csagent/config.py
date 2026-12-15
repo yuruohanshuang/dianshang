@@ -1,7 +1,7 @@
-"""统一配置：界面可改的配置存 data/settings.json。
+"""统一配置：界面可改的配置存 data/settings.local.json。
 
 优先级（从高到低）：
-  1. data/settings.json    ← 客户端界面写入
+  1. data/settings.local.json    ← 客户端界面写入
   2. 环境变量 / .env        ← 手动配置或部署时注入
 
 这样商家在界面上填完 key 就能用，不用去找 .env 文件。
@@ -13,7 +13,7 @@ import os
 import threading
 from typing import Any
 
-SETTINGS_FILE = "data/settings.json"
+SETTINGS_FILE = os.getenv("CSAGENT_SETTINGS", "data/settings.local.json")
 
 DEFAULTS: dict[str, Any] = {
     # 大模型

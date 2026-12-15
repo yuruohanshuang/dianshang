@@ -56,7 +56,7 @@ class GuardResult:
 
 def _numbers(text: str) -> set[str]:
     t = normalize(text)
-    out = {m.group(1) for m in _PRICE_RE.finditer(t)}
+    out = {m.group(1) + "元" for m in _PRICE_RE.finditer(t)}
     for m in _UNIT_RE.finditer(t):
         unit = m.group(3)
         out.add(f"{m.group(1)}{unit}")
